@@ -1,13 +1,14 @@
 import { environment } from "@raycast/api";
 import { spawn } from "child_process";
-import { existsSync, mkdirSync, realpathSync } from "fs";
+import { existsSync, mkdirSync } from "fs";
 import { homedir } from "os";
-import { dirname, join } from "path";
+import { join } from "path";
+import { launchForAgentPath, type AgentLaunch } from "./agent-launch";
 
 export const AGENT_MISSING_MESSAGE =
   "Cursor CLI (`agent`) was not found. Install it with:\n\n```bash\ncurl https://cursor.com/install -fsS | bash\n```";
 
-export type AgentLaunch = { command: string; prefixArgs: string[] };
+export type { AgentLaunch };
 
 export function unixPath(): string {
   return [
@@ -42,19 +43,7 @@ export function resolveAgentLaunch(): AgentLaunch | null {
     "/opt/homebrew/bin/agent",
   ].find((path) => existsSync(path));
   if (!wrapper) return null;
-
-  try {
-    const scriptDir = dirname(realpathSync(wrapper));
-    const nodeBin = join(scriptDir, "node");
-    const indexJs = join(scriptDir, "index.js");
-    if (existsSync(nodeBin) && existsSync(indexJs)) {
-      return { command: nodeBin, prefixArgs: ["--use-system-ca", indexJs] };
-    }
-  } catch {
-    // Fall back to the bash wrapper.
-  }
-
-  return { command: "/bin/bash", prefixArgs: [wrapper] };
+  return launchForAgentPath(wrapper);
 }
 
 export function agentEnv(): NodeJS.ProcessEnv {
