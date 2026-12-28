@@ -23,8 +23,16 @@ import { AGENT_MISSING_MESSAGE, agentEnv, resolveAgentLaunch, scratchDir } from 
 import History from "./history";
 import type { HistoryDraft } from "./history-entries";
 import { rememberHistory } from "./history-store";
+import { ModelOptionsForm } from "./model-options";
 import { ModelPicker } from "./model-picker";
-import { DEFAULT_MODEL, loadStoredModel } from "./models";
+import {
+  capabilitiesFor,
+  cliModelFlag,
+  modelLabel,
+  type ModelCapabilities,
+  type ModelPrefs,
+} from "./model-params";
+import { DEFAULT_MODEL, enrichStoredPrefs, loadStoredPrefs } from "./models";
 
 type AgentRequest = {
   text: string;
@@ -144,6 +152,8 @@ export default function Command(props: LaunchProps<{ arguments: { prompt: string
   const [request, setRequest] = useState<AgentRequest | null>(null);
   const [ready, setReady] = useState(false);
   const [model, setModel] = useState(DEFAULT_MODEL);
+  const [prefs, setPrefs] = useState<ModelPrefs>({ id: DEFAULT_MODEL });
+  const [caps, setCaps] = useState<Record<string, ModelCapabilities>>({});
   const initialHeader = prompt ? quoteQuestion("Question", prompt) : "";
   const [markdown, setMarkdown] = useState(initialHeader);
   const [answer, setAnswer] = useState("");
@@ -162,15 +172,26 @@ export default function Command(props: LaunchProps<{ arguments: { prompt: string
     hasAnswer: false,
     model: DEFAULT_MODEL,
   });
-  modelRef.current = model;
+  modelRef.current = modelLabel(prefs, capabilitiesFor(caps, model));
+  const currentCaps = capabilitiesFor(caps, model);
+
+  const applyPrefs = (next: ModelPrefs) => {
+    setPrefs(next);
+    setModel(next.id);
+  };
 
   useEffect(() => {
     let cancelled = false;
-    loadStoredModel().then((stored) => {
+    loadStoredPrefs().then((stored) => {
       if (cancelled) return;
-      setModel(stored);
+      const enriched = enrichStoredPrefs(stored);
+      setCaps(enriched.caps);
+      applyPrefs(enriched.prefs);
       if (prompt) {
-        setRequest({ text: buildAgentPrompt(prompt), model: stored });
+        setRequest({
+          text: buildAgentPrompt(prompt),
+          model: cliModelFlag(enriched.prefs, capabilitiesFor(enriched.caps, enriched.prefs.id)),
+        });
       }
       setReady(true);
     });
@@ -345,7 +366,12 @@ export default function Command(props: LaunchProps<{ arguments: { prompt: string
     setIsLoading(true);
     setAwaitingAnswer(true);
     setActivity(null);
-    setRequest({ text: question, resumeId: sessionId, isFollowUp: true, model });
+    setRequest({
+      text: question,
+      resumeId: sessionId,
+      isFollowUp: true,
+      model: cliModelFlag(prefs, currentCaps),
+    });
   };
 
   let body: string;
@@ -368,7 +394,7 @@ export default function Command(props: LaunchProps<{ arguments: { prompt: string
     <Detail
       isLoading={isLoading}
       markdown={body}
-      navigationTitle={`C# Docs · ${model} · ${status}`}
+      navigationTitle={`C# Docs · ${modelLabel(prefs, currentCaps)} · ${status}`}
       actions={
         <ActionPanel>
           {canFollowUp ? (
@@ -383,8 +409,24 @@ export default function Command(props: LaunchProps<{ arguments: { prompt: string
             title={`Change Model (${model})`}
             icon={Icon.Switch}
             shortcut={{ modifiers: ["cmd"], key: "m" }}
-            target={<ModelPicker selected={model} onSelect={setModel} />}
+            target={<ModelPicker selected={model} prefs={prefs} onSelect={applyPrefs} />}
           />
+          {currentCaps?.effortOptions.length || currentCaps?.supportsFast ? (
+            <Action.Push
+              title="Change Effort and Fast"
+              icon={Icon.Gauge}
+              shortcut={{ modifiers: ["cmd", "shift"], key: "m" }}
+              target={
+                <ModelOptionsForm
+                  modelId={model}
+                  title={modelLabel(prefs, currentCaps)}
+                  caps={currentCaps}
+                  prefs={prefs}
+                  onSave={applyPrefs}
+                />
+              }
+            />
+          ) : null}
           <Action
             title="View History"
             icon={Icon.Clock}

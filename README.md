@@ -19,7 +19,7 @@ cursor-agent login
 
 The extension looks for the `agent` binary in `~/.local/bin`, `/usr/local/bin`, and `/opt/homebrew/bin`, and uses whatever credentials the CLI has already stored.
 
-The selected model defaults to `auto` and is shown in the navigation title. Press `⌘M` (Change Model) to pick a different one. The list is loaded from `agent --list-models`, so only models your Cursor CLI account is allowed to use appear. The choice is remembered for later questions; follow-ups in the current session keep the conversation and pass the selected model through to the CLI.
+The selected model defaults to `auto` and is shown in the navigation title. Press `⌘M` (Change Model) to pick a different one. The list is loaded from `agent --list-models`, so only models your Cursor CLI account is allowed to use appear. If the model supports it, the picker then asks for **Effort** and a **Fast** toggle; `⌘⇧M` changes those later. The choice is remembered for later questions; follow-ups in the current session keep the conversation and pass the selected model, effort, and fast setting through to the CLI.
 
 ## Development
 
@@ -32,6 +32,6 @@ npm run dev
 
 ## How it works
 
-The command spawns the Cursor CLI in `ask` mode with `--output-format stream-json` and `--model` set to the selected CLI-allowed model, parses the NDJSON event stream line by line, and renders assistant text deltas into a `Detail` view. The agent runs in an empty extension-owned scratch directory so that `--trust` can't reach into your home folder for a question that never needs the filesystem.
+The command spawns the Cursor CLI in `ask` mode with `--output-format stream-json` and `--model` set to the selected CLI-allowed model. When effort or Fast is set, `--model` uses the CLI's parameterized form, for example `grok-4.7[reasoning_effort=high,fast=false]`. The extension parses the NDJSON event stream line by line and renders assistant text deltas into a `Detail` view. The agent runs in an empty extension-owned scratch directory so that `--trust` can't reach into your home folder for a question that never needs the filesystem.
 
 When a turn produces text, the transcript is written to Raycast local storage. A later follow-up updates that same entry. History stores the conversation markdown, the latest answer, and the model name.

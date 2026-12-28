@@ -9,22 +9,34 @@ import {
   useNavigation,
 } from "@raycast/api";
 import { useEffect, useState } from "react";
-import { fetchAllowedModels, saveStoredModel, type CursorModel } from "./models";
+import { ModelOptionsForm } from "./model-options";
+import {
+  capabilitiesFor,
+  loadModelCapabilities,
+  prefsForModel,
+  type ModelCapabilities,
+  type ModelPrefs,
+} from "./model-params";
+import { fetchAllowedModels, saveStoredPrefs, type CursorModel } from "./models";
 
 export function ModelPicker({
   selected,
+  prefs,
   onSelect,
 }: {
   selected: string;
-  onSelect: (id: string) => void;
+  prefs: ModelPrefs;
+  onSelect: (prefs: ModelPrefs) => void;
 }) {
-  const { pop } = useNavigation();
+  const { pop, push } = useNavigation();
   const [models, setModels] = useState<CursorModel[]>([]);
+  const [caps, setCaps] = useState<Record<string, ModelCapabilities>>({});
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
+    setCaps(loadModelCapabilities());
     fetchAllowedModels()
       .then((list) => {
         if (!cancelled) setModels(list);
@@ -40,10 +52,28 @@ export function ModelPicker({
     };
   }, []);
 
-  const select = async (id: string) => {
-    await saveStoredModel(id);
-    onSelect(id);
-    await showToast({ style: Toast.Style.Success, title: `Using ${id}` });
+  const select = async (model: CursorModel) => {
+    const modelCaps = capabilitiesFor(caps, model.id);
+    if (modelCaps?.effortOptions.length || modelCaps?.supportsFast) {
+      push(
+        <ModelOptionsForm
+          modelId={model.id}
+          title={model.title}
+          caps={modelCaps}
+          prefs={prefs}
+          onSave={(next) => {
+            onSelect(next);
+            pop();
+          }}
+        />,
+      );
+      return;
+    }
+
+    const next = prefsForModel(model.id, modelCaps);
+    await saveStoredPrefs(next);
+    onSelect(next);
+    await showToast({ style: Toast.Style.Success, title: `Using ${model.id}` });
     pop();
   };
 
@@ -64,6 +94,9 @@ export function ModelPicker({
           }
           if (model.isDefault) accessories.push({ tag: { value: "Default" } });
           if (model.isCurrent) accessories.push({ text: "CLI current" });
+          const modelCaps = capabilitiesFor(caps, model.id);
+          if (modelCaps?.effortOptions.length) accessories.push({ text: "Effort" });
+          if (modelCaps?.supportsFast) accessories.push({ text: "Fast" });
           return (
             <List.Item
               key={model.id}
@@ -75,7 +108,7 @@ export function ModelPicker({
               accessories={accessories}
               actions={
                 <ActionPanel>
-                  <Action title="Use Model" icon={Icon.Check} onAction={() => select(model.id)} />
+                  <Action title="Use Model" icon={Icon.Check} onAction={() => select(model)} />
                 </ActionPanel>
               }
             />
