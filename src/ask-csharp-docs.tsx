@@ -11,25 +11,20 @@ import {
 import { spawn } from "child_process";
 import { randomUUID } from "crypto";
 import { useEffect, useRef, useState } from "react";
+import { agentPrintArgs } from "./agent-launch";
+import {
+  applyAgentEvent,
+  eventSessionId,
+  parseAgentEvent,
+  permissionDeniedMessage,
+  type StreamState,
+} from "./agent-stream";
 import { AGENT_MISSING_MESSAGE, agentEnv, resolveAgentLaunch, scratchDir } from "./cli";
 import History from "./history";
 import type { HistoryDraft } from "./history-entries";
 import { rememberHistory } from "./history-store";
 import { ModelPicker } from "./model-picker";
 import { DEFAULT_MODEL, loadStoredModel } from "./models";
-
-type AgentEvent = {
-  type?: string;
-  subtype?: string;
-  is_error?: boolean;
-  result?: string;
-  session_id?: string;
-  sessionId?: string;
-  timestamp_ms?: number;
-  model_call_id?: string;
-  message?: { content?: Array<{ type?: string; text?: string }> };
-  tool_call?: Record<string, { args?: { path?: string } } | { name?: string }>;
-};
 
 type AgentRequest = {
   text: string;
@@ -71,12 +66,6 @@ function waitingMarkdown(frame: number): string {
 /** The agent can ignore SIGTERM while a tool call is in flight. */
 const KILL_GRACE_MS = 2000;
 
-/**
- * Shorter repeats are more likely to be genuine text (a closing brace, a blank
- * line) than a re-sent tail of the stream.
- */
-const MIN_DUPLICATE_TAIL = 24;
-
 function quoteQuestion(heading: string, question: string): string {
   const quoted = question
     .split("\n")
@@ -89,60 +78,11 @@ function followUpMarkdown(question: string): string {
   return `\n\n---\n\n${quoteQuestion("Follow-up", question)}`;
 }
 
-/**
- * Under `--stream-partial-output` each event repeats the whole message so far,
- * so `incoming.startsWith(existing)` carries the common case. The remaining
- * branches only guard against the CLI replaying a chunk it already sent.
- */
-function mergeAssistantText(existing: string, incoming: string): string {
-  if (!incoming) return existing;
-  if (!existing) return incoming;
-  if (incoming === existing) return existing;
-  if (incoming.startsWith(existing)) return incoming;
-  if (existing.startsWith(incoming)) return existing;
-  if (incoming.length >= MIN_DUPLICATE_TAIL && existing.endsWith(incoming)) return existing;
-  return existing + incoming;
-}
-
 function buildAgentPrompt(userPrompt: string): string {
   return `${SYSTEM_PROMPT}
 
 User question:
 ${userPrompt}`;
-}
-
-/**
- * Streamed chunks carry `timestamp_ms`; the full message the CLI replays
- * afterwards carries `model_call_id`. Both checks must hold or the answer
- * renders twice. If the CLI changes this event shape the answer silently comes
- * out blank, so start here when a run produces no text.
- */
-function assistantDelta(event: AgentEvent): string | null {
-  if (event.type !== "assistant") return null;
-  if (!Object.prototype.hasOwnProperty.call(event, "timestamp_ms") || event.timestamp_ms == null) {
-    return null;
-  }
-  if (Object.prototype.hasOwnProperty.call(event, "model_call_id")) return null;
-  const parts = (event.message?.content ?? [])
-    .filter((block) => block.type === "text" && block.text)
-    .map((block) => block.text ?? "");
-  return parts.join("") || null;
-}
-
-function toolLabel(event: AgentEvent): string | null {
-  if (event.type !== "tool_call" || event.subtype !== "started") return null;
-  const tc = event.tool_call ?? {};
-  const read = tc.readToolCall as { args?: { path?: string } } | undefined;
-  if (read?.args?.path) return `Reading ${read.args.path}`;
-  const write = tc.writeToolCall as { args?: { path?: string } } | undefined;
-  if (write?.args?.path) return `Writing ${write.args.path}`;
-  const fn = tc.function as { name?: string } | undefined;
-  if (fn?.name) return fn.name;
-  return Object.keys(tc)[0] ?? "tool";
-}
-
-function eventSessionId(event: AgentEvent): string | undefined {
-  return event.session_id || event.sessionId;
 }
 
 function toHistoryDraft(meta: HistoryMeta, markdown: string, model: string): HistoryDraft | null {
@@ -284,22 +224,11 @@ export default function Command(props: LaunchProps<{ arguments: { prompt: string
       historyRef.current = { ...historyRef.current, answer: "", model: request.model };
     }
 
-    const args = [
-      ...launch.prefixArgs,
-      "-p",
-      "--trust",
-      "--mode",
-      "ask",
-      "--model",
-      request.model || DEFAULT_MODEL,
-      "--output-format",
-      "stream-json",
-      "--stream-partial-output",
-    ];
-    if (request.resumeId) {
-      args.push("--resume", request.resumeId);
-    }
-    args.push("--", request.text);
+    const args = agentPrintArgs(launch, {
+      model: request.model || DEFAULT_MODEL,
+      resumeId: request.resumeId,
+      prompt: request.text,
+    });
 
     const child = spawn(launch.command, args, {
       cwd: scratchDir(),
@@ -308,16 +237,15 @@ export default function Command(props: LaunchProps<{ arguments: { prompt: string
 
     let lineBuffer = "";
     let stderr = "";
-    let turnAnswer = "";
+    let stream: StreamState = { text: "", pendingNewTurn: false };
 
-    const applyDelta = (delta: string) => {
-      const merged = mergeAssistantText(turnAnswer, delta);
-      if (merged === turnAnswer) return;
+    const applyText = (next: string) => {
+      if (next === stream.text) return;
       textRef.current =
-        textRef.current.slice(0, textRef.current.length - turnAnswer.length) + merged;
-      turnAnswer = merged;
-      historyRef.current = { ...historyRef.current, answer: merged, hasAnswer: true };
-      setAnswer(merged);
+        textRef.current.slice(0, textRef.current.length - stream.text.length) + next;
+      stream = { ...stream, text: next };
+      historyRef.current = { ...historyRef.current, answer: next, hasAnswer: true };
+      setAnswer(next);
       setAwaitingAnswer(false);
       setMarkdown(textRef.current);
     };
@@ -327,33 +255,17 @@ export default function Command(props: LaunchProps<{ arguments: { prompt: string
       // effect is torn down would splice this turn's text into the transcript
       // the next request has already started building.
       if (cancelled) return;
-      const line = raw.trim();
-      if (!line) return;
-      let event: AgentEvent;
-      try {
-        event = JSON.parse(line) as AgentEvent;
-      } catch {
-        return;
-      }
+      const event = parseAgentEvent(raw);
+      if (!event) return;
 
       const sid = eventSessionId(event);
       if (sid) setSessionId(sid);
 
-      const delta = assistantDelta(event);
-      if (delta) {
-        applyDelta(delta);
-        return;
-      }
-
-      const label = toolLabel(event);
-      if (label) {
-        setActivity(label);
-        return;
-      }
-
-      if (event.type === "result" && event.is_error) {
-        fail(event.result || "Agent failed");
-      }
+      const next = applyAgentEvent(stream, event);
+      if (next.activity) setActivity(next.activity);
+      if (next.error) fail(next.error);
+      applyText(next.text);
+      stream = { text: next.text, pendingNewTurn: next.pendingNewTurn };
     };
 
     child.stdout.on("data", (chunk: Buffer) => {
@@ -378,7 +290,12 @@ export default function Command(props: LaunchProps<{ arguments: { prompt: string
       setAwaitingAnswer(false);
       setActivity(null);
       saveHistory(toHistoryDraft(historyRef.current, textRef.current, modelRef.current));
-      if (code !== 0 && !turnAnswer) {
+      const denied = permissionDeniedMessage(stderr);
+      if (denied) {
+        fail(denied);
+        return;
+      }
+      if (code !== 0 && !stream.text) {
         fail(
           stderr.trim() ||
             (signal

@@ -1,7 +1,15 @@
 import { closeSync, existsSync, openSync, readSync, realpathSync } from "fs";
 import { dirname, join } from "path";
 
-export type AgentLaunch = { command: string; prefixArgs: string[] };
+export type AgentLaunch = {
+  command: string;
+  prefixArgs: string[];
+  /**
+   * Headless WebFetch/shell otherwise stops for approval. Cursor CLI wants
+   * `--force`; Grok agent-host wants `--always-approve` and rejects the other.
+   */
+  autoApproveArgs: string[];
+};
 
 function startsWithShebang(path: string): boolean {
   let fd: number | undefined;
@@ -28,15 +36,41 @@ export function launchForAgentPath(agentPath: string): AgentLaunch {
     const nodeBin = join(scriptDir, "node");
     const indexJs = join(scriptDir, "index.js");
     if (existsSync(nodeBin) && existsSync(indexJs)) {
-      return { command: nodeBin, prefixArgs: ["--use-system-ca", indexJs] };
+      return {
+        command: nodeBin,
+        prefixArgs: ["--use-system-ca", indexJs],
+        autoApproveArgs: ["--force"],
+      };
     }
   } catch {
     // Fall through to shebang vs binary.
   }
 
   if (startsWithShebang(agentPath)) {
-    return { command: "/bin/bash", prefixArgs: [agentPath] };
+    return { command: "/bin/bash", prefixArgs: [agentPath], autoApproveArgs: ["--force"] };
   }
 
-  return { command: agentPath, prefixArgs: [] };
+  return { command: agentPath, prefixArgs: [], autoApproveArgs: ["--always-approve"] };
+}
+
+export function agentPrintArgs(
+  launch: AgentLaunch,
+  options: { model: string; resumeId?: string; prompt: string },
+): string[] {
+  const args = [
+    ...launch.prefixArgs,
+    "-p",
+    ...launch.autoApproveArgs,
+    "--trust",
+    "--mode",
+    "ask",
+    "--model",
+    options.model,
+    "--output-format",
+    "stream-json",
+    "--stream-partial-output",
+  ];
+  if (options.resumeId) args.push("--resume", options.resumeId);
+  args.push("--", options.prompt);
+  return args;
 }

@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { launchForAgentPath } from "./agent-launch.ts";
+import { agentPrintArgs, launchForAgentPath } from "./agent-launch.ts";
 
 function tempDir(): string {
   return mkdtempSync(join(tmpdir(), "agent-launch-"));
@@ -27,6 +27,7 @@ test("uses bundled Node when node and index.js sit next to the agent", () => {
   assert.deepEqual(launchForAgentPath(agent), {
     command: join(resolvedDir, "node"),
     prefixArgs: ["--use-system-ca", join(resolvedDir, "index.js")],
+    autoApproveArgs: ["--force"],
   });
 });
 
@@ -38,6 +39,7 @@ test("runs a shebang wrapper through bash when Node is not bundled", () => {
   assert.deepEqual(launchForAgentPath(agent), {
     command: "/bin/bash",
     prefixArgs: [agent],
+    autoApproveArgs: ["--force"],
   });
 });
 
@@ -50,6 +52,7 @@ test("executes a native binary directly instead of through bash", () => {
   assert.deepEqual(launchForAgentPath(agent), {
     command: agent,
     prefixArgs: [],
+    autoApproveArgs: ["--always-approve"],
   });
 });
 
@@ -63,5 +66,28 @@ test("follows a symlink to a native binary and still skips bash", () => {
   assert.deepEqual(launchForAgentPath(wrapper), {
     command: wrapper,
     prefixArgs: [],
+    autoApproveArgs: ["--always-approve"],
   });
+});
+
+test("native agent-host print args auto-approve fetches; Cursor CLI uses --force", () => {
+  const prompt = "What's the difference between a struct and a record";
+  const native = agentPrintArgs(
+    {
+      command: "/Users/fadi/.local/bin/agent",
+      prefixArgs: [],
+      autoApproveArgs: ["--always-approve"],
+    },
+    { model: "grok-4.7", prompt },
+  );
+  assert.equal(native.includes("--always-approve"), true);
+  assert.equal(native.includes("--force"), false);
+  assert.deepEqual(native.slice(-2), ["--", prompt]);
+
+  const cursor = agentPrintArgs(
+    { command: "/bin/bash", prefixArgs: ["/tmp/agent"], autoApproveArgs: ["--force"] },
+    { model: "auto", prompt },
+  );
+  assert.equal(cursor.includes("--always-approve"), false);
+  assert.equal(cursor.includes("--force"), true);
 });
