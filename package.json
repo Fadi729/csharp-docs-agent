@@ -21,9 +21,16 @@
           "name": "prompt",
           "placeholder": "e.g. How do I iterate over a set?",
           "type": "text",
-          "required": true
+          "required": false
         }
       ]
+    },
+    {
+      "name": "model",
+      "title": "C# Docs Model",
+      "description": "Choose the model, effort, and Fast setting used for C# Docs questions",
+      "mode": "view",
+      "keywords": ["model", "effort", "fast", "csharp", "c#", "dotnet"]
     },
     {
       "name": "history",

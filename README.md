@@ -19,7 +19,7 @@ cursor-agent login
 
 The extension looks for the `agent` binary in `~/.local/bin`, `/usr/local/bin`, and `/opt/homebrew/bin`, and uses whatever credentials the CLI has already stored.
 
-The selected model defaults to `auto` and is shown in the navigation title. Press `⌘M` (Change Model) to pick a different one. The list is loaded from `agent --list-models`, so only models your Cursor CLI account is allowed to use appear. If the model supports it, the picker then asks for **Effort** and a **Fast** toggle; `⌘⇧M` changes those later. The choice is remembered for later questions; follow-ups in the current session keep the conversation and pass the selected model, effort, and fast setting through to the CLI.
+The selected model defaults to `auto` and is shown in the navigation title. You can change it before asking: open **C# Docs Model**, or launch **C# Docs** with an empty question and press `⌘M`. After an answer, `⌘M` still changes the model and `⌘⇧M` changes Effort and Fast when the model supports them. The list is loaded from `agent --list-models`, so only models your Cursor CLI account is allowed to use appear. The choice is remembered for later questions; follow-ups in the current session keep the conversation and pass the selected model, effort, and fast setting through to the CLI.
 
 ## Development
 

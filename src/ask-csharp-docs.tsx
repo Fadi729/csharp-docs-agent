@@ -146,9 +146,78 @@ function FollowUpForm({ onAsk }: { onAsk: (question: string) => void }) {
   );
 }
 
-export default function Command(props: LaunchProps<{ arguments: { prompt: string } }>) {
+function AskQuestionForm({
+  modelTitle,
+  prefs,
+  caps,
+  onAsk,
+  onSelectModel,
+}: {
+  modelTitle: string;
+  prefs: ModelPrefs;
+  caps: ModelCapabilities | undefined;
+  onAsk: (question: string) => void;
+  onSelectModel: (prefs: ModelPrefs) => void;
+}) {
+  const [error, setError] = useState<string | undefined>();
+
+  return (
+    <Form
+      navigationTitle={`C# Docs · ${modelTitle}`}
+      actions={
+        <ActionPanel>
+          <Action.SubmitForm
+            title="Ask"
+            icon={Icon.ArrowRight}
+            onSubmit={(values: { question: string }) => {
+              const question = values.question?.trim();
+              if (!question) {
+                setError("Enter a question");
+                return;
+              }
+              onAsk(question);
+            }}
+          />
+          <Action.Push
+            title={`Change Model (${prefs.id})`}
+            icon={Icon.Switch}
+            shortcut={{ modifiers: ["cmd"], key: "m" }}
+            target={<ModelPicker selected={prefs.id} prefs={prefs} onSelect={onSelectModel} />}
+          />
+          {caps?.effortOptions.length || caps?.supportsFast ? (
+            <Action.Push
+              title="Change Effort and Fast"
+              icon={Icon.Gauge}
+              shortcut={{ modifiers: ["cmd", "shift"], key: "m" }}
+              target={
+                <ModelOptionsForm
+                  modelId={prefs.id}
+                  title={modelTitle}
+                  caps={caps}
+                  prefs={prefs}
+                  onSave={onSelectModel}
+                />
+              }
+            />
+          ) : null}
+        </ActionPanel>
+      }
+    >
+      <Form.TextArea
+        id="question"
+        title="Question"
+        placeholder="e.g. How do I iterate over a set?"
+        autoFocus
+        error={error}
+        onChange={() => setError(undefined)}
+      />
+    </Form>
+  );
+}
+
+export default function Command(props: LaunchProps<{ arguments: { prompt?: string } }>) {
   const { push } = useNavigation();
-  const prompt = props.arguments?.prompt?.trim() ?? "";
+  const [prompt, setPrompt] = useState(props.arguments?.prompt?.trim() ?? "");
   const [request, setRequest] = useState<AgentRequest | null>(null);
   const [ready, setReady] = useState(false);
   const [model, setModel] = useState(DEFAULT_MODEL);
@@ -187,27 +256,35 @@ export default function Command(props: LaunchProps<{ arguments: { prompt: string
       const enriched = enrichStoredPrefs(stored);
       setCaps(enriched.caps);
       applyPrefs(enriched.prefs);
-      if (prompt) {
-        setRequest({
-          text: buildAgentPrompt(prompt),
-          model: cliModelFlag(enriched.prefs, capabilitiesFor(enriched.caps, enriched.prefs.id)),
-        });
-      }
       setReady(true);
     });
     return () => {
       cancelled = true;
     };
-  }, [prompt]);
+  }, []);
+
+  useEffect(() => {
+    if (!ready || !prompt || request) return;
+    const header = quoteQuestion("Question", prompt);
+    textRef.current = header;
+    setMarkdown(header);
+    setError(null);
+    setIsLoading(true);
+    setAwaitingAnswer(true);
+    setRequest({
+      text: buildAgentPrompt(prompt),
+      model: cliModelFlag(prefs, capabilitiesFor(caps, prefs.id)),
+    });
+  }, [ready, prompt, request, prefs, caps]);
 
   useEffect(() => {
     if (!ready) return;
-    if (!request) {
-      setError("Prompt is required");
+    if (!prompt) {
       setIsLoading(false);
       setAwaitingAnswer(false);
       return;
     }
+    if (!request) return;
 
     let cancelled = false;
 
@@ -389,6 +466,22 @@ export default function Command(props: LaunchProps<{ arguments: { prompt: string
   // Without a session id a follow-up would fall back to the CLI's most recent
   // conversation, which may not be this one.
   const canFollowUp = !isLoading && !error && sessionId !== null;
+
+  if (!ready) {
+    return <Detail isLoading navigationTitle="C# Docs" markdown="" />;
+  }
+
+  if (!prompt) {
+    return (
+      <AskQuestionForm
+        modelTitle={modelLabel(prefs, currentCaps)}
+        prefs={prefs}
+        caps={currentCaps}
+        onAsk={setPrompt}
+        onSelectModel={applyPrefs}
+      />
+    );
+  }
 
   return (
     <Detail
